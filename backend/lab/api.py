@@ -223,8 +223,8 @@ class Records(APIView):
             qs = qs.filter(state__in=q["states"].split(",")[:10])
         if q.get("category"):
             qs = qs.filter(data__category=q["category"])
-        if q.get("held") == "1":
-            qs = qs.filter(open_holds=True)
+        if q.get("held") in {"0", "1"}:
+            qs = qs.filter(open_holds=q["held"] == "1")
         if q.get("mine") == "1":
             qs = qs.filter(assigned_to=request.user)
         return paginated(qs.order_by("-updated_at", "id"), q, row)

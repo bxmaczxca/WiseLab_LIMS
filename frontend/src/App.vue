@@ -70,7 +70,7 @@ const cards = [
     icon: ShieldCheck,
     kind: "test",
     page: "review",
-    query: "state=submitted",
+    query: "state=submitted&held=0",
     color: "violet",
   },
   {
