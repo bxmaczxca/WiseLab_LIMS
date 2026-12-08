@@ -1,0 +1,82 @@
+name: wiselab-${WISELAB_MODE:?set demo or production}
+x-application-environment: &application-environment
+  WISELAB_MODE: ${WISELAB_MODE}
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?set Django secret}
+  DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
+  DJANGO_CSRF_ORIGINS: ${DJANGO_CSRF_ORIGINS:-}
+  MYSQL_HOST: db
+  MYSQL_DATABASE: ${MYSQL_DATABASE:-wiselab}
+  MYSQL_USER: ${MYSQL_USER:-wiselab}
+  MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set runtime database password}
+  WISELAB_STORAGE: /var/lib/wiselab
+  WISELAB_ADMIN_USER: ${WISELAB_ADMIN_USER:-wiselab-admin}
+  QDRANT_URL: http://qdrant:6333
+  MODEL_URL: ${MODEL_URL:-}
+  MODEL_API_KEY: ${MODEL_API_KEY:-}
+  CHAT_MODEL: ${CHAT_MODEL:-}
+  EMBED_MODEL: ${EMBED_MODEL:-}
+
+x-application: &application
+  build: ../backend
+  environment: *application-environment
+  volumes:
+    - private_files:/var/lib/wiselab
+
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_HOST: "%"
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MySQL initialization password}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-wiselab}
+      MYSQL_USER: ${MYSQL_USER:-wiselab}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    volumes:
+      - database:/var/lib/mysql
+      - ./mysql-permissions.sh:/docker-entrypoint-initdb.d/50-runtime-grants.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  qdrant:
+    image: qdrant/qdrant:v1.18.0
+    environment:
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes:
+      - knowledge_index:/qdrant/storage
+  migrate:
+    <<: *application
+    environment:
+      <<: *application-environment
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["python", "manage.py", "migrate", "--noinput"]
+  api:
+    <<: *application
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+  worker:
+    <<: *application
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    command: ["python", "manage.py", "run_jobs"]
+  web:
+    build: ../frontend
+    depends_on:
+      - api
+    ports:
+      - "${WISELAB_BIND:-127.0.0.1}:${WISELAB_HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${WISELAB_TLS_DIR:?set directory with tls.crt and tls.key}:/etc/nginx/tls:ro
+
+volumes:
+  database:
+  private_files:
+  knowledge_index:
